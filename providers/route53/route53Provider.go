@@ -40,7 +40,13 @@ type route53Provider struct {
 }
 
 func newRoute53Reg(conf map[string]string) (providers.Registrar, error) {
-	return newRoute53(conf, nil)
+	// AWS European Sovereign Cloud (aws.eu) does not support registering domains, at least not yet.
+	// Let us assume only the global AWS is capable of registering domains currently.
+	if conf["Region"] != "" && conf["Region"] != "us-east-1" {
+		return nil, errors.New("Error! Domain register endpoint is only supported on the global AWS region us-east-1")
+	} else {
+		return newRoute53(conf, nil)
+	}
 }
 
 func newRoute53Dsp(conf map[string]string, metadata json.RawMessage) (providers.DNSServiceProvider, error) {
@@ -48,11 +54,16 @@ func newRoute53Dsp(conf map[string]string, metadata json.RawMessage) (providers.
 }
 
 func newRoute53(m map[string]string, _ json.RawMessage) (*route53Provider, error) {
-	optFns := []func(*config.LoadOptions) error{
+	optFns := []func(*config.LoadOptions) error{}
+
+	if m["Region"] != "" {
+		// AWS European Sovereign Cloud (aws.eu) region eusc-de-east-1 uses a separate Route 53 API endpoint from the global AWS
+		optFns = append(optFns, config.WithRegion(m["Region"]))
+	} else {
 		// Route53 uses a global endpoint and route53domains
 		// currently only has a single regional endpoint in us-east-1
 		// https://docs.aws.amazon.com/general/latest/gr/rande.html#r53_region
-		config.WithRegion("us-east-1"),
+		optFns = append(optFns, config.WithRegion("us-east-1"))
 	}
 
 	keyID, secretKey, tokenID, roleArn, externalID := m["KeyId"], m["SecretKey"], m["Token"], m["RoleArn"], m["ExternalId"]
@@ -118,6 +129,7 @@ var features = providers.DocumentationNotes{
 	providers.CanUseLOC:              providers.Cannot(),
 	providers.CanUsePTR:              providers.Can(),
 	providers.CanUseRoute53Alias:     providers.Can(),
+	providers.CanUseSOA:              providers.Can(),
 	providers.CanUseSRV:              providers.Can(),
 	providers.CanUseSSHFP:            providers.Can(),
 	providers.CanUseSVCB:             providers.Can(),
@@ -145,6 +157,12 @@ func init() {
 		PortalURL:   "https://console.aws.amazon.com/route53/",
 		Notes:       "Route53 supports several auth methods: a named profile from ~/.aws/config (including AWS IAM Identity Center / SSO), static access keys, or the SDK's default credential chain (environment variables, EC2 instance role, etc.). RoleArn can be layered on top of any of these.",
 		Fields: []providers.CredsField{
+			{
+				Key:    "Region",
+				Label:  "AWS Region to use for Route 53 control plane (optional)",
+				Help:   "Leave blank to use default global Route 53 in us-east-1. Type \"eusc-de-east-1\" for AWS European Sovereign Cloud.",
+				EnvVar: "AWS_DEFAULT_REGION",
+			},
 			{
 				Key:      "_authMethod",
 				Label:    "Which authentication method do you want to use?",
@@ -479,6 +497,11 @@ func (r *route53Provider) GetZoneRecordsCorrections(dc *models.DomainConfig, exi
 			}
 
 		case diff2.DELETE:
+			// SOA record can not be deleted, only updated
+			if instType == "SOA" {
+				actualChangeCount--
+				continue
+			}
 			rrset := inst.Old[0].Original.(r53Types.ResourceRecordSet) // The native record as downloaded via the API
 			chg = r53Types.Change{
 				Action:            r53Types.ChangeActionDelete,
@@ -554,8 +577,6 @@ func nativeToRecords(set r53Types.ResourceRecordSet, origin string) ([]*models.R
 	} else {
 		for _, rec := range set.ResourceRecords {
 			switch rtype := set.Type; rtype {
-			case r53Types.RRTypeSoa:
-				continue
 			case r53Types.RRTypeSpf:
 				// route53 uses a custom record type for SPF
 				rtype = "TXT"

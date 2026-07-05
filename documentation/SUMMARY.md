@@ -143,6 +143,7 @@
 * [DNS-over-HTTPS](provider/dnsoverhttps.md)
 * [DOMAINNAMESHOP](provider/domainnameshop.md)
 * [Dynadot](provider/dynadot.md)
+* [Dynu](provider/dynu.md)
 * [easyname](provider/easyname.md)
 * [Exoscale](provider/exoscale.md)
 * [Fortigate](provider/fortigate.md)
@@ -185,6 +186,7 @@
 * [UniFi Network](provider/unifi.md)
 * [Vercel](provider/vercel.md)
 * [Vultr](provider/vultr.md)
+* [WebSupport](provider/websupport.md)
 
 ## Commands
 
