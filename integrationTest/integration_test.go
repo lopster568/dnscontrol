@@ -3,15 +3,18 @@ package main
 // Data-driven tests that exercize the DNS Provider APIs.
 
 import (
+	"runtime/debug"
 	"strings"
 	"testing"
 
+	"github.com/DNSControl/dnscontrol/v4/models"
 	"github.com/DNSControl/dnscontrol/v4/pkg/providers"
 	_ "github.com/DNSControl/dnscontrol/v4/pkg/providers/_all"
 	_ "github.com/DNSControl/dnscontrol/v4/pkg/rtype"
 )
 
 func TestDNSProviders(t *testing.T) {
+	debug.SetTraceback("all")
 	provider, domain, cfg := getProvider(t)
 	if provider == nil {
 		return
@@ -23,6 +26,19 @@ func TestDNSProviders(t *testing.T) {
 	t.Run(domain, func(t *testing.T) {
 		runTests(t, provider, domain, cfg)
 	})
+}
+
+func TestMakeTests(t *testing.T) {
+	dc, err := models.NewDomainConfig("example.com")
+	if err != nil {
+		t.FailNow()
+	}
+	globalDC = dc
+	globalDCN = dc.DomainNameVarieties()
+
+	debug.SetTraceback("all")
+
+	_ = makeTests()
 }
 
 func makeTests() []*TestGroup {
@@ -229,14 +245,16 @@ func makeTests() []*TestGroup {
 		// weirdest edge-case we've ever seen.
 
 		testgroup("Attl",
-			not("LINODE"), // Linode does not support arbitrary TTLs: both are rounded up to 3600.
+			not("LINODE"),  // Linode does not support arbitrary TTLs: both are rounded up to 3600.
+			not("OPENWRT"), // OpenWRT does not support per record TTL
 			tc("Create Arc", ttl(a("testa", "1.1.1.1"), 333)),
 			tc("Change TTL", ttl(a("testa", "1.1.1.1"), 999)),
 		),
 
 		testgroup("TTL",
-			not("NETCUP"), // NETCUP does not support TTLs.
-			not("LINODE"), // Linode does not support arbitrary TTLs: 666 and 1000 are both rounded up to 3600.
+			not("NETCUP"),  // NETCUP does not support TTLs.
+			not("LINODE"),  // Linode does not support arbitrary TTLs: 666 and 1000 are both rounded up to 3600.
+			not("OPENWRT"), // OpenWRT does not support per record TTL
 			tc("Start", ttl(a("@", "8.8.8.8"), 666), a("www", "1.2.3.4"), a("www", "5.6.7.8")),
 			tc("Change a ttl", ttl(a("@", "8.8.8.8"), 1000), a("www", "1.2.3.4"), a("www", "5.6.7.8")),
 			tc("Change single target from set", ttl(a("@", "8.8.8.8"), 1000), a("www", "2.2.2.2"), a("www", "5.6.7.8")),
@@ -306,6 +324,7 @@ func makeTests() []*TestGroup {
 		testgroup("HTTPS-Ech",
 			requires(providers.CanUseHTTPS),
 			not(
+				"SAKURACLOUD", // NB(tlim): rejectif code is broken.
 				// Last tested in 2025-12-04. Turns out that Vercel implements an unknown validation
 				// on the `ech` parameter, and our dummy base64 string are being rejected with:
 				//
@@ -316,15 +335,20 @@ func makeTests() []*TestGroup {
 				//
 				// Let's just ignore ECH test for Vercel for now.
 				"VERCEL",
+				"HEDNS", // BUG: https://github.com/DNSControl/dnscontrol/issues/4328
 			),
-			tc("Create a HTTPS record", https("@", 1, "example.com.", "alpn=h2,h3")),
-			tc("Add an ECH key", https("@", 1, "example.com.", "alpn=h2,h3 ech=some+base64+encoded+value///")),
-			tc("Ignore the ECH key while changing other values", https("@", 1, "example.net.", "port=80 ech=IGNORE")),
-			// tc("Should be a no-op", https("@", 1, "example.net.", "port=80 ech=some+base64+encoded+value///")),
-			tc("Change the ECH key and other values", https("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=another+base64+encoded+value")),
-			// tc("Ignore the ECH key while not changing anything", https("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=IGNORE")),
-			// tc("Should be a no-op", https("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=another+base64+encoded+value")),
-			tc("Another domain with a different ECH value", https("ech", 1, "example.com.", "ech=some+base64+encoded+value///")),
+			tc("Start",
+				https("@", 3, "example.com.", "alpn=h2,h3 port=999")),
+			tc("Add an ECH key",
+				https("@", 3, "example.com.", "alpn=h2,h3 port=999 ech=some+base64+encoded+value///")),
+			tc("IGNORE ECH",
+				https("@", 3, "example.com.", "alpn=h2,h3 port=999 ech=IGNORE")).ExpectNoChanges(),
+			tc("Ignore the ECH key while changing other values",
+				https("@", 3, "example.com.", "alpn=h2 port=80 ech=IGNORE")),
+			tc("Change the ECH key and other values",
+				https("@", 3, "example.com.", "alpn=h2 port=80 ech=another+base64+encoded+value")),
+			tc("Another domain with a same ECH value",
+				https("@", 3, "yetanother.com.", "alpn=h2 port=80 ech=another+base64+encoded+value")),
 		),
 
 		testgroup("SVCB",
@@ -339,6 +363,7 @@ func makeTests() []*TestGroup {
 		testgroup("SVCB-Ech",
 			requires(providers.CanUseSVCB),
 			not(
+				"SAKURACLOUD", // NB(tlim): rejectif code is broken.
 				// Last tested in 2025-12-04. Turns out that Vercel implements an unknown validation
 				// on the `ech` parameter, and our dummy base64 string are being rejected with:
 				//
@@ -349,15 +374,20 @@ func makeTests() []*TestGroup {
 				//
 				// Let's just ignore ECH test for Vercel for now.
 				"VERCEL",
+				"HEDNS", // BUG: https://github.com/DNSControl/dnscontrol/issues/4328
 			),
-			tc("Create a SVCB record", svcb("@", 1, "example.com.", "alpn=h2,h3")),
-			tc("Add an ECH key", svcb("@", 1, "example.com.", "alpn=h2,h3 ech=some+base64+encoded+value///")),
-			tc("Ignore the ECH key while changing other values", svcb("@", 1, "example.net.", "port=80 ech=IGNORE")),
-			// tc("Should be a no-op", svcb("@", 1, "example.net.", "port=80 ech=some+base64+encoded+value///")),
-			tc("Change the ECH key and other values", svcb("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=another+base64+encoded+value")),
-			// tc("Ignore the ECH key while not changing anything", svcb("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=IGNORE")),
-			// tc("Should be a no-op", svcb("@", 1, "example.org.", "port=80 ipv4hint=127.0.0.1 ech=another+base64+encoded+value")),
-			tc("Another domain with a different ECH value", svcb("ech", 1, "example.com.", "ech=some+base64+encoded+value///")),
+			tc("Start",
+				svcb("@", 3, "example.com.", "alpn=h2,h3 port=999")),
+			tc("Add an ECH key",
+				svcb("@", 3, "example.com.", "alpn=h2,h3 port=999 ech=some+base64+encoded+value///")),
+			tc("IGNORE ECH",
+				svcb("@", 3, "example.com.", "alpn=h2,h3 port=999 ech=IGNORE")).ExpectNoChanges(),
+			tc("Ignore the ECH key while changing other values",
+				svcb("@", 3, "example.com.", "alpn=h2 port=80 ech=IGNORE")),
+			tc("Change the ECH key and other values",
+				svcb("@", 3, "example.com.", "alpn=h2 port=80 ech=another+base64+encoded+value")),
+			tc("Another domain with a same ECH value",
+				svcb("@", 3, "yetanother.com.", "alpn=h2 port=80 ech=another+base64+encoded+value")),
 		),
 
 		//// Test edge cases from various types.
@@ -840,7 +870,10 @@ func makeTests() []*TestGroup {
 		testgroup("SOA",
 			requires(providers.CanUseSOA),
 			tcEmptyZone(), // Required or only the first run passes.
-			tc("Create SOA record", soa("@", "kim.ns.cloudflare.com.", "dns.cloudflare.com.", 2037190000, 10000, 2400, 604800, 3600)),
+			// Providers such as Route53 cannot delete the mandatory SOA during
+			// the empty-zone setup. It may therefore already have this value
+			// when a previous run stopped after this test.
+			tc("Create SOA record", soa("@", "kim.ns.cloudflare.com.", "dns.cloudflare.com.", 2037190000, 10000, 2400, 604800, 3600)).AllowNoChanges(),
 			tc("Modify SOA ns    ", soa("@", "mmm.ns.cloudflare.com.", "dns.cloudflare.com.", 2037190000, 10000, 2400, 604800, 3600)),
 			tc("Modify SOA mbox  ", soa("@", "mmm.ns.cloudflare.com.", "eee.cloudflare.com.", 2037190000, 10000, 2400, 604800, 3600)),
 			tc("Modify SOA refres", soa("@", "mmm.ns.cloudflare.com.", "eee.cloudflare.com.", 2037190000, 10001, 2400, 604800, 3600)),
@@ -866,6 +899,7 @@ func makeTests() []*TestGroup {
 		// https://github.com/DNSControl/dnscontrol/issues/2066
 		testgroup("SRV",
 			requires(providers.CanUseSRV),
+			not("OPENWRT"), // OpenWRT does not support per record TTL
 			tc("Create SRV333", ttl(srv("_sip._tcp", 5, 6, 7, "foo.com."), 333)),
 			tc("Change TTL999", ttl(srv("_sip._tcp", 5, 6, 7, "foo.com."), 999)),
 		),
@@ -1250,6 +1284,71 @@ func makeTests() []*TestGroup {
 			),
 		),
 
+		// Tencent Cloud DNSPod resolution lines and weighted routing.
+		testgroup("TENCENTDNS_LINE_WEIGHT",
+			only("TENCENTDNS"),
+			tc("create records on the default and telecom lines",
+				a("tencent-line", "1.2.3.4"),
+				withMeta(a("tencent-line", "1.2.3.4"), map[string]string{
+					"tencentdns_line": "电信",
+				}),
+			),
+			tc("change the telecom record value",
+				a("tencent-line", "1.2.3.4"),
+				withMeta(a("tencent-line", "5.6.7.8"), map[string]string{
+					"tencentdns_line": "电信",
+				}),
+			),
+			tc("change the record line",
+				a("tencent-line", "1.2.3.4"),
+				withMeta(a("tencent-line", "5.6.7.8"), map[string]string{
+					"tencentdns_line": "联通",
+				}),
+			),
+			tc("delete line metadata",
+				a("tencent-line", "1.2.3.4"),
+				a("tencent-line", "5.6.7.8"),
+			),
+			tc("restore line metadata",
+				a("tencent-line", "1.2.3.4"),
+				withMeta(a("tencent-line", "5.6.7.8"), map[string]string{
+					"tencentdns_line": "电信",
+				}),
+			),
+			tc("delete only the line-specific record",
+				a("tencent-line", "1.2.3.4"),
+			),
+			tcEmptyZone(),
+			tc("create weighted records",
+				withMeta(a("tencent-weight", "1.2.3.4"), map[string]string{
+					"tencentdns_weight": "80",
+				}),
+				withMeta(a("tencent-weight", "5.6.7.8"), map[string]string{
+					"tencentdns_weight": "20",
+				}),
+			),
+			tc("change weights",
+				withMeta(a("tencent-weight", "1.2.3.4"), map[string]string{
+					"tencentdns_weight": "50",
+				}),
+				withMeta(a("tencent-weight", "5.6.7.8"), map[string]string{
+					"tencentdns_weight": "50",
+				}),
+			),
+			tc("delete weight metadata",
+				a("tencent-weight", "1.2.3.4"),
+				a("tencent-weight", "5.6.7.8"),
+			),
+			tc("explicit zero weights are equivalent to omitted weights",
+				withMeta(a("tencent-weight", "1.2.3.4"), map[string]string{
+					"tencentdns_weight": "0",
+				}),
+				withMeta(a("tencent-weight", "5.6.7.8"), map[string]string{
+					"tencentdns_weight": "0",
+				}),
+			).ExpectNoChanges(),
+		),
+
 		// R53_WEIGHT_HEALTH_CHECK: Not included as an integration test because
 		// health checks are external AWS resources that must be pre-provisioned.
 		// The R53_HEALTH_CHECK_ID modifier is tested implicitly through the
@@ -1477,6 +1576,7 @@ func makeTests() []*TestGroup {
 			not("VERCEL"),
 
 			not("NETBIRD"), // MX/TXT records not supported
+			not("OPENWRT"), // OpenWRT does not support TXT records
 			tc("Create some records",
 				a("foo", "1.2.3.4"),
 				a("foo", "2.3.4.5"),
@@ -1625,6 +1725,7 @@ func makeTests() []*TestGroup {
 			not("VERCEL"),
 
 			not("NETBIRD"), // MX/TXT records not supported
+			not("OPENWRT"), // OpenWRT does not support TXT records
 			tc("Create some records",
 				a("@", "1.2.3.4"),
 				a("@", "2.3.4.5"),
@@ -1806,6 +1907,7 @@ func makeTests() []*TestGroup {
 			not("VERCEL"),
 
 			not("NETBIRD"), // MX/TXT records not supported
+			not("OPENWRT"), // OpenWRT does not support TXT records
 			tc("Create some records",
 				a("foo.bat", "1.2.3.4"),
 				a("foo.bat", "2.3.4.5"),

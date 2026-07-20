@@ -1,4 +1,4 @@
-package hetzner
+package scaleway
 
 import (
 	"github.com/DNSControl/dnscontrol/v4/models"
@@ -10,8 +10,6 @@ import (
 // supported, an empty list is returned.
 func AuditRecords(records []*models.RecordConfig) []error {
 	a := rejectif.Auditor{}
-
-	a.Add("CAA", rejectif.CaaTargetContainsWhitespace) // Last verified 2023-04-01
-
+	a.Add("TXT", rejectif.TxtIsEmpty)
 	return a.Audit(records)
 }

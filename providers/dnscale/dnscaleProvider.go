@@ -53,6 +53,21 @@ func init() {
 	}
 	providers.RegisterDomainServiceProviderType(providerName, fns, features)
 	providers.RegisterMaintainer(providerName, providerMaintainer)
+	providers.RegisterCredsMetadata(providerName, providers.CredsMetadata{
+		DisplayName: "dnscale",
+		Kind:        providers.KindDNS,
+		DocsURL:     "https://docs.dnscontrol.org/provider/dnscale",
+		PortalURL:   "https://dnscale.net/", // TODO: Verify
+		Fields: []providers.CredsField{
+			{
+				Key:      "api_key",
+				Label:    "API key",
+				Help:     "Your dnscale API key.",
+				Secret:   true,
+				Required: true,
+			},
+		},
+	})
 }
 
 // dnscaleProvider represents the DNScale DNSServiceProvider.
@@ -240,7 +255,8 @@ func (p *dnscaleProvider) GetNameservers(domain string) ([]*models.Nameserver, e
 }
 
 // EnsureZoneExists creates a zone if it does not exist.
-func (p *dnscaleProvider) EnsureZoneExists(domain string, metadata map[string]string) error {
+func (p *dnscaleProvider) EnsureZoneExists(dc *models.DomainConfig) error {
+	domain := dc.Name
 	_, err := p.getZoneByName(domain)
 	if err == nil {
 		return nil // Zone exists

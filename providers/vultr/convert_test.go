@@ -8,9 +8,7 @@ import (
 )
 
 func TestConversion(t *testing.T) {
-	dc := &models.DomainConfig{
-		Name: "example.com",
-	}
+	dc := models.MustNewDomainConfig("example.com")
 
 	records := []govultr.DomainRecord{
 		{

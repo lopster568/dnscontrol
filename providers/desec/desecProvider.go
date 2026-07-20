@@ -71,6 +71,21 @@ func init() {
 	}
 	providers.RegisterDomainServiceProviderType(providerName, fns, features)
 	providers.RegisterMaintainer(providerName, providerMaintainer)
+	providers.RegisterCredsMetadata(providerName, providers.CredsMetadata{
+		DisplayName: "deSEC",
+		Kind:        providers.KindDNS,
+		DocsURL:     "https://docs.dnscontrol.org/provider/desec",
+		PortalURL:   "https://desec.io/tokens", // TODO: Verify
+		Fields: []providers.CredsField{
+			{
+				Key:      "auth-token",
+				Label:    "Auth token",
+				Help:     "Your deSEC API auth token.",
+				Secret:   true,
+				Required: true,
+			},
+		},
+	})
 }
 
 // GetNameservers returns the nameservers for a domain.
@@ -103,7 +118,8 @@ func (c *desecProvider) GetZoneRecords(dc *models.DomainConfig) (models.Records,
 }
 
 // EnsureZoneExists creates a zone if it does not exist.
-func (c *desecProvider) EnsureZoneExists(domain string, metadata map[string]string) error {
+func (c *desecProvider) EnsureZoneExists(dc *models.DomainConfig) error {
+	domain := dc.Name
 	_, ok, err := c.searchDomainIndex(domain)
 	if err != nil {
 		return err

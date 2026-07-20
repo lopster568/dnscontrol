@@ -30,6 +30,10 @@ var (
 	printElapsed = flag.Bool("elapsed", false, "Print elapsed time for each testgroup")
 )
 
+// Global variable to hold the current DomainConfig for use in NewRecordConfig calls.
+// This is an ugly, ugly, hack. We have to find something better.
+var globalDC *models.DomainConfig
+
 // Global variable to hold the current DomainConfig	for use in FromRaw calls.
 var globalDCN *domaintags.DomainNameVarieties
 
@@ -93,9 +97,7 @@ func CfFlattenOn() *TestCase {
 }
 
 func getDomainConfigWithNameservers(t *testing.T, prv providers.DNSServiceProvider, domainName string) *models.DomainConfig {
-	dc := &models.DomainConfig{
-		Name: domainName,
-	}
+	dc := models.MustNewDomainConfig(domainName)
 	dc.PostProcess()
 	rtypecontrol.FixLegacyDC(dc)
 
@@ -228,7 +230,7 @@ func makeChanges(t *testing.T, prv providers.DNSServiceProvider, dc *models.Doma
 				}
 				t.FailNow()
 			}
-		} else if (len(corrections) == 0 && expectChanges) && (tst.Desc != "Empty") {
+		} else if (len(corrections) == 0 && expectChanges) && (tst.Desc != "Empty") && !tst.ChangesOptional {
 			t.Fatalf("Expected changes, but got none")
 		}
 		for _, c := range corrections {
@@ -265,6 +267,7 @@ func makeChanges(t *testing.T, prv providers.DNSServiceProvider, dc *models.Doma
 
 func runTests(t *testing.T, prv providers.DNSServiceProvider, domainName string, origConfig map[string]string) {
 	dc := getDomainConfigWithNameservers(t, prv, domainName)
+	globalDC = dc
 	globalDCN = dc.DomainNameVarieties()
 
 	testGroups := makeTests()
@@ -338,11 +341,18 @@ type TestCase struct {
 	Unmanaged       []*models.UnmanagedConfig
 	UnmanagedUnsafe bool // DISABLE_IGNORE_SAFETY_CHECK
 	Changeless      bool // set to true if any changes would be an error
+	ChangesOptional bool // set to true if either changes or no changes are acceptable
 }
 
 // ExpectNoChanges indicates that no changes is not an error, it is a requirement.
 func (tc *TestCase) ExpectNoChanges() *TestCase {
 	tc.Changeless = true
+	return tc
+}
+
+// AllowNoChanges indicates that an already-converged first run is acceptable.
+func (tc *TestCase) AllowNoChanges() *TestCase {
+	tc.ChangesOptional = true
 	return tc
 }
 
